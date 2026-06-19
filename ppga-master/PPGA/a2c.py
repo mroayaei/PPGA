@@ -1,4 +1,5 @@
 import os
+import pickle
 
 import torch
 import torch.nn as nn
@@ -86,13 +87,26 @@ class A2C:
         }
 
     def save(self, path):
-        torch.save(self.saveables, os.path.join(path, "models.pt"))
-     
+        torch.save(
+            {k: v.state_dict() for k, v in self.saveables.items()},
+            os.path.join(path, "models.pt"),
+        )
 
     def restore(self, path):
-        checkpoint = torch.load(os.path.join(path, "models.pt"))
+        load_path = os.path.join(path, "models.pt")
+        try:
+            checkpoint = torch.load(load_path, map_location="cpu", weights_only=True)
+        except TypeError:
+            # weights_only not supported in this torch version
+            checkpoint = torch.load(load_path, map_location="cpu")
+        except pickle.UnpicklingError:
+            # legacy checkpoint saved with full objects instead of state dicts
+            checkpoint = torch.load(load_path, map_location="cpu")
         for k, v in self.saveables.items():
-            v.load_state_dict(checkpoint[k].state_dict())
+            state = checkpoint[k]
+            if hasattr(state, "state_dict"):
+                state = state.state_dict()
+            v.load_state_dict(state)
 
     @algorithm.capture
     def compute_returns(self, use_gae, gamma, gae_lambda, use_proper_time_limits):
