@@ -17,6 +17,7 @@ import gym
 from model import Policy, FCNetwork
 from gym.spaces.utils import flatdim
 from storage import RolloutStorage
+from utils import zip_model_parameters
 from sacred import Ingredient
 CUDA_VISIBLE_DEVICES=1
 algorithm = Ingredient("algorithm")
@@ -107,16 +108,14 @@ class A2C:
             next_value, use_gae, gamma, gae_lambda, use_proper_time_limits,
         )
     # PPGA method
-    def cosine_similarity_global(self,model1, model2):
+    def cosine_similarity_global(self, model1, model2):
         params1 = []
         params2 = []
 
-        for (name1, param1), (name2, param2) in zip(model1.named_parameters(), model2.named_parameters()):
-            if name1 == name2 and param1.shape == param2.shape:
-                params1.append(param1.flatten())
-                params2.append(param2.flatten())
+        for _, param1, param2 in zip_model_parameters(model1, model2):
+            params1.append(param1.flatten())
+            params2.append(param2.flatten())
 
-        # Concatenate all parameters
         all_params1 = torch.cat(params1)
         all_params2 = torch.cat(params2)
 
@@ -201,15 +200,11 @@ class A2C:
         
 
         for agent in agents:
-            if  agent.agent_id != self.agent_id:
-                for (name, param), (_, agent_param) in zip(self.model.named_parameters(), agent.model.named_parameters()):
-
-                        if param.grad is not None and agent_param.grad is not None:
-                           
-                            
-                            we=coeff[agent.agent_id]
-                            
-                            weighted_grads[name] += we * agent_param.grad.clone()
+            if agent.agent_id != self.agent_id:
+                for name, param, agent_param in zip_model_parameters(self.model, agent.model):
+                    if param.grad is not None and agent_param.grad is not None:
+                        we = coeff[agent.agent_id]
+                        weighted_grads[name] += we * agent_param.grad.clone()
                             
 
        

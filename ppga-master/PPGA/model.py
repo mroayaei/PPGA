@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from distributions import Categorical
-from utils import init
+from utils import init, make_init_fn
 
 
 class Flatten(nn.Module):
@@ -193,9 +193,7 @@ class MLPBase(NNBase):
         if recurrent:
             num_inputs = hidden_size
 
-        init_ = lambda m: init(
-            m, nn.init.orthogonal_, lambda x: nn.init.constant_(x, 0), np.sqrt(2)
-        )
+        init_ = make_init_fn(np.sqrt(2))
 
         self.actor = nn.Sequential(
             init_(nn.Linear(num_inputs, hidden_size)),

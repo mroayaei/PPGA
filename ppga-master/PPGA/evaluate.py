@@ -4,6 +4,7 @@ import lbforaging
 import gym
 
 from a2c import A2C
+from utils import create_agents, collect_agent_actions
 from wrappers import RecordEpisodeStatistics, TimeLimit
 
 path = "pretrained/rware-small-4ag"
@@ -16,10 +17,11 @@ env = gym.make(env_name)
 env = TimeLimit(env, time_limit)
 env = RecordEpisodeStatistics(env)
 
-agents = [
-    A2C(i, osp, asp, 0.1, 0.1, False, 1, 1, "cpu")
-    for i, (osp, asp) in enumerate(zip(env.observation_space, env.action_space))
-]
+agents = create_agents(
+    A2C, env.observation_space, env.action_space,
+    lr=0.1, adam_eps=0.1, recurrent_policy=False,
+    num_steps=1, num_processes=1, device="cpu",
+)
 
 for agent in agents:
     agent.restore(path + f"/agent{agent.agent_id}")
@@ -28,7 +30,10 @@ obs = env.reset()
 
 for i in range(RUN_STEPS):
     obs = [torch.from_numpy(o) for o in obs]
-    _, actions, _ , _ = zip(*[agent.model.act(obs[agent.agent_id], None, None) for agent in agents])
+    obs_per_agent = [obs[agent.agent_id] for agent in agents]
+    _, actions, _, _ = collect_agent_actions(
+        agents, obs_per_agent, [None] * len(agents), [None] * len(agents),
+    )
     actions = [a.item() for a in actions]
     env.render()
     obs, _, done, info = env.step(actions)

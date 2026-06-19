@@ -19,6 +19,7 @@ from sacred.observers import (  # noqa
 from torch.utils.tensorboard import SummaryWriter
 from torch.nn import CosineSimilarity
 import utils
+from utils import squash_info, create_agents, done_to_masks, collect_agent_actions
 from a2c import A2C, algorithm
 from envs import make_vec_envs
 from wrappers import RecordEpisodeStatistics, SquashDones
@@ -66,15 +67,7 @@ for conf in glob.glob("configs/*.yaml"):
     ex.add_named_config(name, conf)
 
 
-def _squash_info(info):
-    info = [i for i in info if i]
-    new_info = {}
-    keys = set([k for i in info for k in i.keys()])
-    keys.discard("TimeLimit.truncated")
-    for key in keys:
-        mean = np.mean([np.array(d[key]).sum() for d in info if key in d])
-        new_info[key] = mean
-    return new_info
+_squash_info = squash_info
 
 
 @ex.capture
@@ -115,26 +108,15 @@ def evaluate(
     all_infos = []
 
     while len(all_infos) < episodes_per_eval:
-        with torch.no_grad():
-            _, n_action, _, n_recurrent_hidden_states = zip(
-                *[
-                    agent.model.act(
-                        n_obs[agent.agent_id], recurrent_hidden_states, masks
-                    )
-                    for agent, recurrent_hidden_states in zip(
-                        agents, n_recurrent_hidden_states
-                    )
-                ]
-            )
+        n_obs_per_agent = [n_obs[agent.agent_id] for agent in agents]
+        _, n_action, _, n_recurrent_hidden_states = collect_agent_actions(
+            agents, n_obs_per_agent, n_recurrent_hidden_states,
+            [masks] * len(agents),
+        )
 
-        # Obser reward and next obs
         n_obs, _, done, infos = eval_envs.step(n_action)
 
-        n_masks = torch.tensor(
-            [[0.0] if done_ else [1.0] for done_ in done],
-            dtype=torch.float32,
-            device=device,
-        )
+        n_masks = done_to_masks(done, device=device)
         all_infos.extend([i for i in infos if i])
 
     eval_envs.close()
@@ -190,10 +172,7 @@ def main(
         algorithm["device"],
     )
     
-    agents = [
-        A2C(i, osp, asp)
-        for i, (osp, asp) in enumerate(zip(envs.observation_space, envs.action_space))
-    ]
+    agents = create_agents(A2C, envs.observation_space, envs.action_space)
 
     obs = envs.reset()
 
@@ -212,23 +191,15 @@ def main(
 
         for step in range(algorithm["num_steps"]):
             # Sample actions
-            with torch.no_grad():
-                n_value, n_action, n_action_log_prob, n_recurrent_hidden_states = zip(
-                    *[
-                        agent.model.act(
-                            agent.storage.obs[step],
-                            agent.storage.recurrent_hidden_states[step],
-                            agent.storage.masks[step],
-                        )
-                        for agent in agents
-                    ]
-                )
-            # Obser reward and next obs
-            obs, reward, done, infos = envs.step(n_action)
-            # envs.envs[0].render()
+            obs_list = [agent.storage.obs[step] for agent in agents]
+            rnn_list = [agent.storage.recurrent_hidden_states[step] for agent in agents]
+            mask_list = [agent.storage.masks[step] for agent in agents]
+            n_value, n_action, n_action_log_prob, n_recurrent_hidden_states = \
+                collect_agent_actions(agents, obs_list, rnn_list, mask_list)
 
-            # If done then clean the history of observations.
-            masks = torch.FloatTensor([[0.0] if done_ else [1.0] for done_ in done])
+            obs, reward, done, infos = envs.step(n_action)
+
+            masks = done_to_masks(done)
 
             bad_masks = torch.FloatTensor(
                 [
