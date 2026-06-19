@@ -1,3 +1,4 @@
+import logging
 import multiprocessing
 import subprocess
 from pathlib import Path
@@ -6,6 +7,8 @@ from collections import defaultdict
 import re
 
 import click
+
+logger = logging.getLogger(__name__)
 
 _CPU_COUNT = multiprocessing.cpu_count() - 1
 
@@ -48,8 +51,11 @@ def _filter_configs(configs, mask):
 
 
 def work(cmd):
-    cmd = cmd.split(" ")
-    return subprocess.call(cmd, shell=False)
+    cmd_parts = cmd.split(" ")
+    returncode = subprocess.call(cmd_parts, shell=False)
+    if returncode != 0:
+        logger.error("Command failed with exit code %d: %s", returncode, cmd)
+    return returncode
 
 
 @click.command()
@@ -94,7 +100,22 @@ def main(seeds, cpus, config_mask):
         "python train.py -u with dummy_vecenv=True " + " ".join(c) for c in configs
     ]
 
-    print(pool.map(work, configs))
+    results = pool.map(work, configs)
+    failed = [(cfg, rc) for cfg, rc in zip(configs, results) if rc != 0]
+    if failed:
+        click.echo(
+            click.style(
+                f"\n{len(failed)}/{len(configs)} runs failed:", fg="red", bold=True
+            )
+        )
+        for cfg, rc in failed:
+            click.echo(f"  exit code {rc}: {cfg}")
+    else:
+        click.echo(
+            click.style(
+                f"\nAll {len(configs)} runs completed successfully.", fg="green"
+            )
+        )
 
 
 if __name__ == "__main__":

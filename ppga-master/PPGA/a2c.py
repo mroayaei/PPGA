@@ -1,3 +1,4 @@
+import logging
 import os
 
 import torch
@@ -18,6 +19,8 @@ from model import Policy, FCNetwork
 from gym.spaces.utils import flatdim
 from storage import RolloutStorage
 from sacred import Ingredient
+
+logger = logging.getLogger(__name__)
 CUDA_VISIBLE_DEVICES=1
 algorithm = Ingredient("algorithm")
 
@@ -86,12 +89,33 @@ class A2C:
         }
 
     def save(self, path):
-        torch.save(self.saveables, os.path.join(path, "models.pt"))
+        save_path = os.path.join(path, "models.pt")
+        try:
+            torch.save(self.saveables, save_path)
+        except OSError as e:
+            raise OSError(
+                f"Failed to save agent {self.agent_id} model to '{save_path}': {e}"
+            ) from e
      
 
     def restore(self, path):
-        checkpoint = torch.load(os.path.join(path, "models.pt"))
+        load_path = os.path.join(path, "models.pt")
+        if not os.path.isfile(load_path):
+            raise FileNotFoundError(
+                f"Checkpoint not found for agent {self.agent_id} at '{load_path}'"
+            )
+        try:
+            checkpoint = torch.load(load_path)
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to load checkpoint for agent {self.agent_id} from '{load_path}': {e}"
+            ) from e
         for k, v in self.saveables.items():
+            if k not in checkpoint:
+                raise KeyError(
+                    f"Missing key '{k}' in checkpoint for agent {self.agent_id} at '{load_path}'. "
+                    f"Available keys: {list(checkpoint.keys())}"
+                )
             v.load_state_dict(checkpoint[k].state_dict())
 
     @algorithm.capture
@@ -107,7 +131,7 @@ class A2C:
             next_value, use_gae, gamma, gae_lambda, use_proper_time_limits,
         )
     # PPGA method
-    def cosine_similarity_global(self,model1, model2):
+    def cosine_similarity_global(self, model1, model2):
         params1 = []
         params2 = []
 
@@ -116,7 +140,14 @@ class A2C:
                 params1.append(param1.flatten())
                 params2.append(param2.flatten())
 
-        # Concatenate all parameters
+        if not params1:
+            logger.warning(
+                "No matching parameters found between models for agent %s; "
+                "returning 0.0 cosine similarity",
+                self.agent_id,
+            )
+            return 0.0
+
         all_params1 = torch.cat(params1)
         all_params2 = torch.cat(params2)
 
