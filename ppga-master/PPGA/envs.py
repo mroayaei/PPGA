@@ -1,3 +1,4 @@
+import logging
 import os
 
 import gym
@@ -11,6 +12,8 @@ from stable_baselines3.common.vec_env.vec_video_recorder import VecVideoRecorder
 from stable_baselines3.common.vec_env.vec_normalize import VecNormalize as VecNormalize_
 from wrappers import TimeLimit, Monitor
 
+logger = logging.getLogger(__name__)
+
 
 class MADummyVecEnv(DummyVecEnv):
     def __init__(self, env_fns):
@@ -21,14 +24,25 @@ class MADummyVecEnv(DummyVecEnv):
 
 def make_env(env_id, seed, rank, time_limit, wrappers, monitor_dir):
     def _thunk():
+        try:
+            env = gym.make(env_id)
+        except gym.error.Error as e:
+            raise gym.error.Error(
+                f"Failed to create environment '{env_id}' (rank={rank}): {e}"
+            ) from e
 
-        env = gym.make(env_id)
         env.seed(seed + rank)
 
         if time_limit:
             env = TimeLimit(env, time_limit)
         for wrapper in wrappers:
-            env = wrapper(env)
+            try:
+                env = wrapper(env)
+            except Exception as e:
+                raise RuntimeError(
+                    f"Failed to apply wrapper {wrapper.__name__} to env '{env_id}' "
+                    f"(rank={rank}): {e}"
+                ) from e
         
         if monitor_dir:
             env = Monitor(env, monitor_dir, lambda ep: int(ep==0), force=True, uid=str(rank))

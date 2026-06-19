@@ -68,12 +68,16 @@ for conf in glob.glob("configs/*.yaml"):
 
 def _squash_info(info):
     info = [i for i in info if i]
+    if not info:
+        return {}
     new_info = {}
     keys = set([k for i in info for k in i.keys()])
     keys.discard("TimeLimit.truncated")
     for key in keys:
-        mean = np.mean([np.array(d[key]).sum() for d in info if key in d])
-        new_info[key] = mean
+        values = [np.array(d[key]).sum() for d in info if key in d]
+        if not values:
+            continue
+        new_info[key] = np.mean(values)
     return new_info
 
 
@@ -139,9 +143,14 @@ def evaluate(
 
     eval_envs.close()
     info = _squash_info(all_infos)
-    _log.info(
-        f"Evaluation using {len(all_infos)} episodes: mean reward {info['episode_reward']:.5f}\n"
-    )
+    if "episode_reward" in info:
+        _log.info(
+            f"Evaluation using {len(all_infos)} episodes: mean reward {info['episode_reward']:.5f}\n"
+        )
+    else:
+        _log.warning(
+            f"Evaluation finished with {len(all_infos)} episodes but no 'episode_reward' was recorded"
+        )
 
 
 @ex.automain
@@ -163,6 +172,12 @@ def main(
         eval_interval,
         
 ):
+    if not env_name:
+        raise ValueError(
+            "'env_name' must be specified. Provide it via a named config or "
+            "command-line, e.g.: python train.py with env_name='rware-tiny-2ag-v1'"
+        )
+
     x = []
     y = []
 
@@ -282,14 +297,20 @@ def main(
             _log.info(
                 f"Updates {j}, num timesteps {total_num_steps}, FPS {int(total_num_steps / (end - start))}"
             )
-            _log.info(
-                f"Last {len(all_infos)} training episodes mean reward {squashed['episode_reward'].sum():.3f}"
-            )
+            if "episode_reward" in squashed:
+                _log.info(
+                    f"Last {len(all_infos)} training episodes mean reward {squashed['episode_reward'].sum():.3f}"
+                )
+            else:
+                _log.warning(
+                    f"Last {len(all_infos)} training episodes had no 'episode_reward' recorded"
+                )
             for k, v in squashed.items():
                 _run.log_scalar(k, v, j)
             all_infos.clear()
             x.append(total_num_steps)
-            y.append(round(squashed['episode_reward'].sum(), 3))
+            episode_reward = squashed.get("episode_reward")
+            y.append(round(episode_reward.sum(), 3) if episode_reward is not None else 0.0)
             
             
 
